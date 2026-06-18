@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "identifier": "com.helio.app",
   "build": {
-    "beforeDevCommand": "cd /Users/user/projects/helio/gui && npm run dev",
-    "beforeBuildCommand": "cd /Users/user/projects/helio/gui && npm run build",
+    "beforeDevCommand": "npm --prefix gui run dev",
+    "beforeBuildCommand": "npm --prefix gui run build",
     "devUrl": "http://localhost:5173",
     "frontendDist": "../gui/dist"
   },
