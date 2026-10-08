@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 
 const api = vi.hoisted(() => ({
   getLocalConfigInfo: vi.fn(),
@@ -18,6 +19,8 @@ const api = vi.hoisted(() => ({
   readCodexConfigRaw: vi.fn(),
   saveCodexConfigRaw: vi.fn(),
   restoreConfigBackup: vi.fn(),
+  listProfiles: vi.fn(),
+  getStatus: vi.fn(),
 }));
 vi.mock('../lib/tauri', () => ({ tauriApi: api }));
 
@@ -34,6 +37,8 @@ beforeEach(() => {
   api.readCodexConfigRaw.mockResolvedValue(RAW);
   api.saveCodexConfigRaw.mockResolvedValue(undefined);
   api.restoreConfigBackup.mockResolvedValue('/tmp/backup');
+  api.listProfiles.mockResolvedValue([]);
+  api.getStatus.mockResolvedValue({ database: { path: '', size: 0, profile_count: 0 } });
 });
 
 afterEach(cleanup);
@@ -43,8 +48,13 @@ async function renderConfigPage() {
   const { useStore } = await import('../store');
   useStore.setState({ selectedTool: 'codex' as never });
   const { default: ConfigPage } = await import('./ConfigPage');
-  render(React.createElement(ConfigPage));
+  const router = createMemoryRouter([
+    { path: '/config', element: React.createElement(ConfigPage) },
+    { path: '/status', element: React.createElement('div', null, 'StatusPage') },
+  ], { initialEntries: ['/config'] });
+  render(React.createElement(RouterProvider, { router }));
   await screen.findByText('编辑 config.toml');
+  return router;
 }
 
 /** 进入原始编辑器。 */
@@ -120,6 +130,48 @@ describe('原始 TOML 编辑器 — 未保存改动守卫', () => {
     // 已保存 → 编辑器关闭，无需再问
     await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
     expect(screen.queryByRole('alertdialog')).toBeNull();
+    // 后端同步改了 active Profile，档案列表也要重读
+    await waitFor(() => expect(api.listProfiles).toHaveBeenCalled());
+  });
+});
+
+describe('切换工具 — 未保存改动守卫', () => {
+  /** 工具选择器里的某个按钮。 */
+  const toolButton = (name: RegExp) =>
+    Array.from(screen.getByRole('group', { name: '目标工具' }).querySelectorAll('button')).find((b) =>
+      name.test(b.textContent ?? ''),
+    )!;
+
+  it('没有改动时直接切换', async () => {
+    await renderConfigPage();
+    fireEvent.click(toolButton(/Claude/));
+    const { useStore } = await import('../store');
+    await waitFor(() => expect(useStore.getState().selectedTool).toBe('claude-code'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('config.toml 有改动时先问，选继续编辑则留在 Codex 且改动还在', async () => {
+    await renderConfigPage();
+    const textarea = await enterRawEditor();
+    fireEvent.change(textarea, { target: { value: 'model = "changed"' } });
+    fireEvent.click(toolButton(/Claude/));
+
+    const dialog = await screen.findByRole('alertdialog');
+    const { useStore } = await import('../store');
+    expect(useStore.getState().selectedTool).toBe('codex');
+    fireEvent.click(Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent?.includes('继续编辑'))!);
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('model = "changed"');
+  });
+
+  it('行为设置有改动时同样拦截，确认放弃后才切换', async () => {
+    await renderConfigPage();
+    fireEvent.change(await screen.findByLabelText('approval_policy'), { target: { value: 'never' } });
+    fireEvent.click(toolButton(/Claude/));
+
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent?.includes('放弃修改'))!);
+    const { useStore } = await import('../store');
+    await waitFor(() => expect(useStore.getState().selectedTool).toBe('claude-code'));
   });
 });
 

@@ -98,6 +98,7 @@ pub fn run() {
             commands::main_cmds::delete_legacy_profile,
             commands::main_cmds::add_profile,
             commands::main_cmds::update_profile,
+            commands::main_cmds::adopt_local_api_credentials,
             commands::main_cmds::delete_profile,
             commands::main_cmds::switch_profile,
             commands::status::failover_profile_keys,

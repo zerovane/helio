@@ -77,6 +77,7 @@ describe('HistoryPage — 列表', () => {
     await renderPage();
     expect(screen.getByText('会话 a')).toBeTruthy();
     expect(screen.getByText('会话 b')).toBeTruthy();
+    expect(screen.getByText(/当前仅支持 Codex 与 Claude Code 的本地会话日志/)).toBeTruthy();
   });
 
   it('加载失败时显示错误条并清空列表', async () => {
@@ -96,6 +97,25 @@ describe('HistoryPage — 列表', () => {
     await waitFor(() =>
       expect(api.listSessions).toHaveBeenCalledWith('claude-code', undefined),
     );
+  });
+
+  it('慢的旧请求晚到时不覆盖当前筛选的结果', async () => {
+    const { deferred } = await import('../test/deferred');
+    const slowAll = deferred<ReturnType<typeof session>[]>();
+    api.listSessions
+      .mockReturnValueOnce(slowAll.promise)
+      .mockResolvedValueOnce([session('only-claude', { tool: 'claude-code' })]);
+    const { default: HistoryPage } = await import('./HistoryPage');
+    render(React.createElement(HistoryPage));
+    await waitFor(() => expect(api.listSessions).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Claude Code' }));
+    await screen.findByText('会话 only-claude');
+    slowAll.resolve([session('stale')]);
+
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText('会话 stale')).toBeNull();
+    expect(screen.getByText('会话 only-claude')).toBeTruthy();
   });
 
   it('搜索带 250ms 防抖', async () => {

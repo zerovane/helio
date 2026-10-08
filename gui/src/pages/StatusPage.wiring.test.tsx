@@ -13,11 +13,14 @@ import React from 'react';
 const api = vi.hoisted(() => ({
   probeActiveProfiles: vi.fn(),
   scanLocalApi: vi.fn(),
+  adoptLocalApiCredentials: vi.fn(),
+  switchProfile: vi.fn(),
 }));
 vi.mock('../lib/tauri', () => ({ tauriApi: api }));
 
 const store = vi.hoisted(() => ({
   fetchStatus: vi.fn(),
+  refresh: vi.fn(),
   status: null as unknown,
   statusError: null as string | null,
   loadingStatus: false,
@@ -50,8 +53,11 @@ beforeEach(() => {
   store.statusError = null;
   store.loadingStatus = false;
   store.fetchStatus.mockResolvedValue(undefined);
+  store.refresh.mockResolvedValue(undefined);
   api.probeActiveProfiles.mockResolvedValue([]);
   api.scanLocalApi.mockResolvedValue({ found: false, api_url: '', api_key: '', provider: '' });
+  api.adoptLocalApiCredentials.mockResolvedValue(undefined);
+  api.switchProfile.mockResolvedValue(undefined);
 });
 
 afterEach(cleanup);
@@ -73,6 +79,7 @@ describe('StatusPage — 探测', () => {
       },
     ]);
     await renderPage();
+    expect(screen.getByText(/不验证 API Key 或模型是否可用/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /检测连通性/ }));
 
     await waitFor(() => expect(api.probeActiveProfiles).toHaveBeenCalled());
@@ -130,6 +137,56 @@ describe('StatusPage — 本机扫描', () => {
 
     expect(await screen.findByText('Codex')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('StatusPage — API 凭据漂移操作', () => {
+  function configuredStatus() {
+    return {
+      codex: {
+        connected: true,
+        profile: {
+          id: 7, name: 'saved', target_app: 'codex', provider: 'openai',
+          api_url: 'https://profile.example/v1', api_key: 'saved-key', model: 'm1',
+        },
+      },
+      database: { size: 0, profile_count: 1, path: '/tmp/x.db' },
+    };
+  }
+
+  it('adopts the scanned API URL/Key into the current saved profile', async () => {
+    store.status = configuredStatus();
+    api.scanLocalApi.mockResolvedValue({
+      found: true, api_url: 'https://local.example/v1', api_key: 'local-key', provider: 'openai',
+    });
+    await renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: '采纳本机 API 修改' }));
+    await waitFor(() => expect(api.adoptLocalApiCredentials).toHaveBeenCalledWith(
+      'codex', 'saved', 'https://local.example/v1', 'local-key',
+    ));
+    expect(store.refresh).toHaveBeenCalled();
+    expect(await screen.findByText(/更新到档案「saved」/)).toBeTruthy();
+  });
+
+  it('requires confirmation before rewriting the profile-managed local API config', async () => {
+    store.status = configuredStatus();
+    api.scanLocalApi.mockResolvedValue({
+      found: true, api_url: 'https://local.example/v1', api_key: 'local-key', provider: 'openai',
+    });
+    await renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: '重新应用档案 API 配置' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('模型和协议设置');
+    expect(api.switchProfile).not.toHaveBeenCalled();
+    fireEvent.click(Array.from(dialog.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('重新应用'),
+    )!);
+
+    await waitFor(() => expect(api.switchProfile).toHaveBeenCalledWith('codex', 'saved'));
+    expect(store.refresh).toHaveBeenCalled();
+    expect(await screen.findByText(/已重新应用档案「saved」/)).toBeTruthy();
   });
 });
 

@@ -1,5 +1,5 @@
-import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { lazy, Suspense, useEffect } from 'react';
+import { createHashRouter, Navigate, Outlet, RouterProvider } from 'react-router-dom';
+import { lazy, Suspense, useEffect, useMemo } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { X } from 'lucide-react';
@@ -16,10 +16,26 @@ const ImportPage = lazy(() => import('./pages/ImportPage'));
 const HistoryPage = lazy(() => import('./pages/HistoryPage'));
 
 function App() {
-  const { fetchProfiles, fetchStatus, refresh, lastError, clearError } = useStore(useShallow((state) => ({
+  const { fetchProfiles, fetchStatus, refresh } = useStore(useShallow((state) => ({
     fetchProfiles: state.fetchProfiles, fetchStatus: state.fetchStatus,
-    refresh: state.refresh, lastError: state.lastError, clearError: state.clearError,
+    refresh: state.refresh,
   })));
+  const router = useMemo(() => createHashRouter([
+    {
+      path: '/',
+      element: <AppFrame />,
+      children: [
+        { index: true, element: <Navigate to="/profiles" replace /> },
+        { path: 'profiles', element: <ProfilesPage /> },
+        { path: 'config', element: <ConfigPage /> },
+        { path: 'status', element: <StatusPage /> },
+        { path: 'import', element: <ImportPage /> },
+        { path: 'export', element: <ExportPage /> },
+        { path: 'history', element: <HistoryPage /> },
+        { path: '*', element: <Navigate to="/profiles" replace /> },
+      ],
+    },
+  ]), []);
 
   useEffect(() => {
     fetchProfiles();
@@ -38,34 +54,32 @@ function App() {
     };
   }, [refresh]);
 
+  return <RouterProvider router={router} />;
+}
+
+function AppFrame() {
+  const { lastError, clearError } = useStore(useShallow((state) => ({
+    lastError: state.lastError,
+    clearError: state.clearError,
+  })));
+
   return (
-    <HashRouter>
-      <div className="app-bg w-full h-full flex text-ink">
-        <Sidebar />
-        <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden">
-          {lastError && (
-            <div role="alert" className="sticky top-0 z-20 border-b border-danger/30 bg-card px-4 py-2 text-[12.5px] text-danger sm:px-7">
-              <div className="flex items-start justify-between gap-3">
-                <span className="min-w-0 break-words">{lastError}</span>
-                <button type="button" title="关闭错误提示" aria-label="关闭错误提示" className="icon-button" onClick={clearError}><X size={16} /></button>
-              </div>
+    <div className="app-bg w-full h-full flex text-ink">
+      <Sidebar />
+      <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden">
+        {lastError && (
+          <div role="alert" className="sticky top-0 z-20 border-b border-danger/30 bg-card px-4 py-2 text-[12.5px] text-danger sm:px-7">
+            <div className="flex items-start justify-between gap-3">
+              <span className="min-w-0 break-words">{lastError}</span>
+              <button type="button" title="关闭错误提示" aria-label="关闭错误提示" className="icon-button" onClick={clearError}><X size={16} /></button>
             </div>
-          )}
-          <Suspense fallback={<div role="status" aria-label="加载页面" className="grid place-items-center py-24"><Spinner size="lg" /></div>}>
-            <Routes>
-            <Route path="/" element={<Navigate to="/profiles" replace />} />
-            <Route path="/profiles" element={<ProfilesPage />} />
-            <Route path="/config" element={<ConfigPage />} />
-            <Route path="/status" element={<StatusPage />} />
-            <Route path="/import" element={<ImportPage />} />
-            <Route path="/export" element={<ExportPage />} />
-            <Route path="/history" element={<HistoryPage />} />
-            <Route path="*" element={<Navigate to="/profiles" replace />} />
-            </Routes>
-          </Suspense>
-        </main>
-      </div>
-    </HashRouter>
+          </div>
+        )}
+        <Suspense fallback={<div role="status" aria-label="加载页面" className="grid place-items-center py-24"><Spinner size="lg" /></div>}>
+          <Outlet />
+        </Suspense>
+      </main>
+    </div>
   );
 }
 

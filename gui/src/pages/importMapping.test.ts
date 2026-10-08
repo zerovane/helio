@@ -114,14 +114,16 @@ describe('buildImportPayload — 工具专属字段', () => {
   it('opencode 专属字段只给 opencode', () => {
     const forOpenCode = buildImportPayload(scanned(), 'opencode', 'n');
     expect(forOpenCode.opencode_api_mode).toBe('chat_completions');
-    expect(forOpenCode.opencode_model_configs).toEqual({ m1: { max_tokens: 100 } });
+    // 档案字段名是 model_configs；旧键名后端不认，必须不再出现
+    expect(forOpenCode.model_configs).toEqual({ m1: { max_tokens: 100 } });
+    expect(forOpenCode).not.toHaveProperty('opencode_model_configs');
     // 档案字段名是 models，扫描结果叫 opencode_models
     expect(forOpenCode.models).toEqual(['m1']);
 
     for (const tool of ALL_TOOLS.filter((t) => t !== 'opencode')) {
       const p = buildImportPayload(scanned(), tool, 'n');
       expect(p.opencode_api_mode, tool).toBeUndefined();
-      expect(p.opencode_model_configs, tool).toBeUndefined();
+      expect(p.model_configs, tool).toBeUndefined();
       expect(p.models, tool).toBeUndefined();
     }
   });

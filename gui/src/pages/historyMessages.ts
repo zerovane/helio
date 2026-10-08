@@ -17,11 +17,11 @@ export interface DeleteOutcome {
   error?: string | null;
 }
 
-/** 清理天数校验：必须是正数。返回错误文案或 null。 */
+/** 清理天数校验：必须是正整数（后端参数是 i64）。返回错误文案或 null。 */
 export function validateCleanupDays(input: string): string | null {
   const days = Number(input);
-  // Number('') === 0，Number('abc') === NaN，两者都该拒。
-  if (!Number.isFinite(days) || days <= 0) return '请输入有效的天数';
+  // Number('') === 0，Number('abc') === NaN，两者都该拒；Infinity 不是整数。
+  if (!Number.isInteger(days) || days <= 0) return '请输入有效的天数';
   return null;
 }
 

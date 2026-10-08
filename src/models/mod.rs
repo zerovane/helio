@@ -672,8 +672,9 @@ mod tests {
             "gpt-5.6-sol"
         );
         assert_eq!(back.opencode.models.as_ref().unwrap()[0], "a");
-        // Flatten: last writer of same key wins on serialize; deserialize fills both
-        // groups from top-level keys. Prefer tool-owned fields when target_app set.
+        // Flatten: last writer of same key wins on serialize; on deserialize a shared
+        // top-level key (api_mode) lands only in the first group (Hermes). The DB
+        // write path compensates for OpenClaw.
         assert_eq!(back.openclaw.max_tokens, Some(128000));
     }
 

@@ -20,6 +20,10 @@ describe('validateCleanupDays', () => {
     expect(validateCleanupDays('abc')).toBe('请输入有效的天数');
   });
 
+  it('小数拒绝：后端参数是 i64，传 1.5 会得到看不懂的反序列化报错', () => {
+    expect(validateCleanupDays('1.5')).toBe('请输入有效的天数');
+  });
+
   it('Infinity 拒绝：否则 JSON 序列化成 null，用户看到的是后端反序列化报错', () => {
     // 后端 `cleanup_cutoff` 会挡住它（不构成数据风险），但报错信息是
     // 「invalid type: null, expected i64」——不如前端直接说清楚。

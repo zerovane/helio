@@ -148,6 +148,7 @@ describe('切换目标工具前的守卫（仅新建时）', () => {
 
   it('已填内容时切换先问一句（否则输入无声消失）', async () => {
     await renderNew();
+    expect(screen.getByText('Service Tier')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('API URL'), {
       target: { value: 'https://typed.example/v1' },
     });
@@ -159,23 +160,30 @@ describe('切换目标工具前的守卫（仅新建时）', () => {
     expect((screen.getByLabelText('API URL') as HTMLInputElement).value).toBe('https://typed.example/v1');
   });
 
-  it('确认切换后表单重置为目标工具的字段', async () => {
+  it('确认切换后保留已修改的通用字段并清除旧工具专属设置', async () => {
     await renderNew();
+    expect(screen.getByText('Service Tier')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'typed-profile' } });
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'custom-provider' } });
     fireEvent.change(screen.getByLabelText('API URL'), {
       target: { value: 'https://typed.example/v1' },
     });
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-typed' } });
+    fireEvent.change(screen.getByLabelText('默认模型'), { target: { value: 'typed-model' } });
     switchTo('Claude Code');
     const dialog = await screen.findByRole('alertdialog');
     const confirm = Array.from(dialog.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('切换并清空'),
+      b.textContent?.includes('切换并保留通用字段'),
     )!;
     fireEvent.click(confirm);
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    // 原输入被清掉，换成目标工具的默认值（Claude Code 预置官方 endpoint）
-    expect((screen.getByLabelText('API URL') as HTMLInputElement).value).not.toBe(
-      'https://typed.example/v1',
-    );
+    expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('typed-profile');
+    expect((screen.getByLabelText('Provider') as HTMLInputElement).value).toBe('custom-provider');
+    expect((screen.getByLabelText('API URL') as HTMLInputElement).value).toBe('https://typed.example/v1');
+    expect((screen.getByLabelText('API Key') as HTMLInputElement).value).toBe('sk-typed');
+    expect((screen.getByLabelText('默认模型') as HTMLInputElement).value).toBe('typed-model');
+    expect(screen.queryByText('Service Tier')).toBeNull();
   });
 
   it('选择留在当前工具则不切换、不清空', async () => {

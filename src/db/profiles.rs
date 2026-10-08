@@ -71,8 +71,14 @@ impl Database {
             .map(serde_json::to_string)
             .transpose()?;
         let (api_mode, max_tokens, opencode_api_mode) = match profile.target_app {
+            // IPC 的顶层 `api_mode` 在 flatten 下只落进 Hermes 组，OpenClaw 组为 None；
+            // 这里兜底，否则前端选的协议从未存下。
             Some(TargetApp::OpenClaw) => (
-                profile.openclaw.api_mode.as_ref(),
+                profile
+                    .openclaw
+                    .api_mode
+                    .as_ref()
+                    .or(profile.hermes.api_mode.as_ref()),
                 profile.openclaw.max_tokens,
                 None,
             ),
@@ -414,8 +420,14 @@ impl Database {
             .map(serde_json::to_string)
             .transpose()?;
         let (api_mode, max_tokens, opencode_api_mode) = match profile.target_app {
+            // IPC 的顶层 `api_mode` 在 flatten 下只落进 Hermes 组，OpenClaw 组为 None；
+            // 这里兜底，否则前端选的协议从未存下。
             Some(TargetApp::OpenClaw) => (
-                profile.openclaw.api_mode.as_ref(),
+                profile
+                    .openclaw
+                    .api_mode
+                    .as_ref()
+                    .or(profile.hermes.api_mode.as_ref()),
                 profile.openclaw.max_tokens,
                 None,
             ),

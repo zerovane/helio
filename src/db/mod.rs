@@ -1432,6 +1432,33 @@ mod tests {
         Ok(())
     }
 
+    /// 前端经 IPC 发来的是顶层 `api_mode`；serde flatten 下同名键只会落进
+    /// 第一个认领它的组（Hermes），OpenClaw 组拿到的是 None。存库时必须照样存下。
+    #[test]
+    fn openclaw_api_mode_from_ipc_json_is_persisted() -> Result<()> {
+        let db = Database::open(":memory:")?;
+        let profile: ApiProfile = serde_json::from_value(serde_json::json!({
+            "id": null, "name": "oc", "provider": "p", "api_url": "https://x", "api_key": "sk",
+            "target_app": "openclaw", "created_at": null, "updated_at": null,
+            "api_mode": "anthropic_messages", "max_tokens": 4096,
+        }))?;
+        let id = db.add_profile(&profile)?;
+        let got = db.get_profile_by_id(id)?.unwrap();
+        assert_eq!(got.openclaw.api_mode.as_deref(), Some("anthropic_messages"));
+
+        // 编辑保存走同一条反序列化路径，不能把已存的值抹成 NULL。
+        let mut edited: ApiProfile = serde_json::from_value(serde_json::json!({
+            "id": id, "name": "oc", "provider": "p", "api_url": "https://x", "api_key": "sk",
+            "target_app": "openclaw", "created_at": null, "updated_at": null,
+            "api_mode": "openai-responses",
+        }))?;
+        edited.id = Some(id);
+        db.update_profile(&edited)?;
+        let got = db.get_profile_by_id(id)?.unwrap();
+        assert_eq!(got.openclaw.api_mode.as_deref(), Some("openai-responses"));
+        Ok(())
+    }
+
     #[test]
     fn test_multi_key_roundtrip() {
         use crate::models::ApiKeyEntry;

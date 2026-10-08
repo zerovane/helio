@@ -40,6 +40,16 @@ describe('app store reads', () => {
     expect(useStore.getState().lastError).toBeNull();
   });
 
+  it('dismissing the banner keeps the page-level load failure', async () => {
+    api.listProfiles.mockRejectedValue(new Error('offline'));
+    const { useStore } = await import('./index');
+    await useStore.getState().fetchProfiles();
+    useStore.getState().clearError();
+    expect(useStore.getState().lastError).toBeNull();
+    // 页面靠 profilesError 区分「读失败」与「真的没有档案」，关横幅不能抹掉它。
+    expect(useStore.getState().profilesError).toContain('offline');
+  });
+
   it('ignores a stale read after a forced refresh', async () => {
     const pending = deferred<ApiProfile[]>();
     const fresh = [{ name: 'new' }] as ApiProfile[];

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Alert } from '@/components/common/Alert';
 import { Button } from '../components/common/Button';
 import { PageHeader } from '../components/common/PageHeader';
-import { Download, Upload, FolderCog, RotateCcw, ChevronDown } from 'lucide-react';
+import { Download, Upload, FolderCog, RotateCcw, ChevronDown, ArrowRight } from 'lucide-react';
 import { ConfirmDialog } from '../components/common/Modal';
 import { tauriApi, type DatabaseBackupInfo } from '../lib/tauri';
 import { useStore } from '../store';
@@ -45,13 +45,13 @@ export default function ExportPage() {
   const busy =
     portableExporting || portableImporting || exporting || importing || skillsExporting || skillsImporting;
 
+  // 导入换掉了整个数据库：强制重读（不复用导入前已在途的请求）。fetch* 自己
+  // 吞错只记到 store，所以按 store 里的错误判断是否需要整页重载兜底。
   const refreshAppData = async () => {
-    try {
-      await useStore.getState().fetchProfiles();
-      await useStore.getState().fetchStatus();
-    } catch {
-      window.location.reload();
-    }
+    const store = useStore.getState();
+    await store.refresh();
+    const { profilesError, statusError } = useStore.getState();
+    if (profilesError || statusError) window.location.reload();
   };
 
   /**
@@ -194,9 +194,12 @@ export default function ExportPage() {
             button={<Button variant="secondary" onClick={() => setConfirmPortableImport(true)} disabled={busy}><Upload size={16} />{portableImporting ? '恢复中…' : '恢复'}</Button>}
           />
         </div>
-        <p className="mt-3 text-[12px] leading-relaxed text-ink-faint">
-          单个配置文件的版本回退不在这里：在「共享配置」页底部按工具查看自动备份并恢复。
-        </p>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[12px] leading-relaxed text-ink-faint">
+          <p>单个工具配置的历史回滚在「共享配置」页，可按当前所选工具查看。</p>
+          <a href="#/config" className="inline-flex items-center gap-1 text-ink-dim hover:text-accent">
+            打开共享配置 <ArrowRight size={13} />
+          </a>
+        </div>
 
         <details className="mt-4 overflow-hidden rounded-lg border border-line bg-card">
           <summary className="cursor-pointer px-4 py-3 text-[13px] font-medium text-ink-dim hover:text-ink">
@@ -285,6 +288,7 @@ function DbBackupList({
   const [backups, setBackups] = useState<DatabaseBackupInfo[] | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [restored, setRestored] = useState('');
   const [pending, setPending] = useState<DatabaseBackupInfo | null>(null);
 
   const load = async () => {
@@ -307,9 +311,11 @@ function DbBackupList({
     setPending(null);
     setRestoring(backup.path);
     setError('');
+    setRestored('');
     try {
       await tauriApi.restoreDatabaseBackup(backup.path);
       await Promise.all([load(), onRestored()]);
+      setRestored(`已回退到 ${formatBackupTime(backup.time)} 的备份；回退前的数据库也已自动备份，可再退回。`);
     } catch (e) {
       setError(humanizeError(e));
     } finally {
@@ -342,6 +348,7 @@ function DbBackupList({
         {open && (
           <div className="border-t border-line/60 bg-surface/40 px-4 py-3">
             {error && <Alert tone="error" className="mb-2">{error}</Alert>}
+            {restored && <Alert tone="success" className="mb-2">{restored}</Alert>}
             {backups === null ? (
               <div className="py-3 text-center text-[12px] text-ink-faint">读取中…</div>
             ) : backups.length === 0 ? (

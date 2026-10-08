@@ -27,7 +27,11 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('../lib/tauri', () => ({ tauriApi: api }));
 
-const store = vi.hoisted(() => ({ fetchProfiles: vi.fn(), fetchStatus: vi.fn() }));
+const store = vi.hoisted(() => ({
+  refresh: vi.fn(),
+  profilesError: null as string | null,
+  statusError: null as string | null,
+}));
 vi.mock('../store', () => ({
   useStore: { getState: () => store },
 }));
@@ -48,8 +52,9 @@ beforeEach(() => {
   vi.resetAllMocks();
   dialog.save.mockResolvedValue('/tmp/out.db');
   dialog.open.mockResolvedValue('/tmp/in.db');
-  store.fetchProfiles.mockResolvedValue(undefined);
-  store.fetchStatus.mockResolvedValue(undefined);
+  store.refresh.mockResolvedValue(undefined);
+  store.profilesError = null;
+  store.statusError = null;
   api.listDatabaseBackups.mockResolvedValue([]);
   api.restoreDatabaseBackup.mockResolvedValue(undefined);
 });
@@ -84,6 +89,13 @@ async function confirmDialogButton(label: string): Promise<HTMLButtonElement> {
 }
 
 describe('ExportPage — 导出接线', () => {
+  it('提供直达当前工具配置回滚入口的链接', async () => {
+    await renderPage();
+    const link = screen.getByRole('link', { name: /打开共享配置/ });
+    expect(link.getAttribute('href')).toBe('#/config');
+    expect(screen.getByText(/按当前所选工具查看/)).toBeTruthy();
+  });
+
   it('便携备份导出：save 的路径交给 exportPortableBackup，并报告 Skills 数', async () => {
     api.exportPortableBackup.mockResolvedValue({
       path: '/tmp/out.db',
@@ -154,7 +166,7 @@ describe('ExportPage — 导入接线', () => {
 
     await waitFor(() => expect(api.importPortableBackup).toHaveBeenCalledWith('/tmp/in.db'));
     expect(await screen.findByText(/已恢复 2 个工具配置/)).toBeTruthy();
-    await waitFor(() => expect(store.fetchProfiles).toHaveBeenCalled());
+    await waitFor(() => expect(store.refresh).toHaveBeenCalled());
   });
 
   it('取消确认对话框不触发命令', async () => {
@@ -174,7 +186,23 @@ describe('ExportPage — 导入接线', () => {
 
     await waitFor(() => expect(api.importDatabase).toHaveBeenCalledWith('/tmp/in.db'));
     expect(await screen.findByText(/数据库导入成功/)).toBeTruthy();
-    await waitFor(() => expect(store.fetchStatus).toHaveBeenCalled());
+    await waitFor(() => expect(store.refresh).toHaveBeenCalled());
+  });
+
+  it('导入后重读失败时整页重载兜底', async () => {
+    api.importDatabase.mockResolvedValue(undefined);
+    const reload = vi.fn();
+    const original = window.location;
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...original, reload } });
+    store.refresh.mockImplementation(async () => { store.profilesError = '加载档案失败：x'; });
+    try {
+      await renderPage();
+      fireEvent.click(rowButton('导入数据库', '导入'));
+      fireEvent.click(await confirmDialogButton('导入'));
+      await waitFor(() => expect(reload).toHaveBeenCalled());
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: original });
+    }
   });
 
   it('Skills 导入报告跳过的同名项', async () => {
@@ -300,7 +328,20 @@ describe('ExportPage — 数据库回退（兑现导入确认框的承诺）', (
       Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent?.includes('回退'))!,
     );
 
-    await waitFor(() => expect(store.fetchProfiles).toHaveBeenCalled());
+    await waitFor(() => expect(store.refresh).toHaveBeenCalled());
+  });
+
+  it('回退成功时明确告知，不静默', async () => {
+    api.listDatabaseBackups.mockResolvedValue([backup]);
+    await renderPage();
+    await openRollback();
+    fireEvent.click(await screen.findByRole('button', { name: /^回退$/ }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(
+      Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent?.includes('回退'))!,
+    );
+
+    expect(await screen.findByText(/已回退到/)).toBeTruthy();
   });
 
   it('回退失败时显示原因，不静默', async () => {

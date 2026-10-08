@@ -51,10 +51,12 @@ export default function ProfilesPage() {
   const [dedupConfirm, setDedupConfirm] = useState(false);
   const [deletingLegacy, setDeletingLegacy] = useState<ApiProfile | null>(null);
   const [switching, setSwitching] = useState<string | null>(null);
+  const [failingOver, setFailingOver] = useState<string | null>(null);
+  const [pendingFailover, setPendingFailover] = useState<{ tool: TargetApp; name: string; active: boolean } | null>(null);
   const switchPending = useRef(false);
   // 每个 legacy 行的目标工具选择（默认当前页工具）
   const [legacyTool, setLegacyTool] = useState<Record<number, TargetApp>>({});
-  // 启用时先探活：key 全挂则后端拒绝写入配置。偏好持久化到 localStorage。
+  // 启用前验证已保存模型与 Key；后端记录探测结果并选择可用 Key。偏好持久化到 localStorage。
   const [switchProbe, setSwitchProbe] = useState(() => readSwitchProbe());
 
   useEffect(() => {
@@ -180,6 +182,35 @@ export default function ProfilesPage() {
     }
   };
 
+  const handleFailover = async () => {
+    const target = pendingFailover;
+    setPendingFailover(null);
+    if (!target || switchPending.current) return;
+    switchPending.current = true;
+    const key = `${target.tool}:${target.name}`;
+    setFailingOver(key);
+    setFeedback(null);
+    try {
+      const result = await tauriApi.failoverProfileKeys(target.tool, target.name);
+      await useStore.getState().refresh();
+      if (result.success) {
+        const activeKey = result.active_label || result.active_key_id || '可用 Key';
+        setFeedback({
+          kind: 'success',
+          text: `「${target.name}」Failover 成功，当前 Key：${activeKey}${result.re_switched ? '；已重新应用到本机配置' : ''}`,
+        });
+      } else {
+        const errors = result.tried.map((entry) => entry.error).filter(Boolean).join('；');
+        setFeedback({ kind: 'error', text: `「${target.name}」的 Key 均未通过探测${errors ? `：${errors}` : ''}` });
+      }
+    } catch (error) {
+      setFeedback({ kind: 'error', text: `Failover 失败：${humanizeError(error)}` });
+    } finally {
+      switchPending.current = false;
+      setFailingOver(null);
+    }
+  };
+
   const handleCopy = async (label: string, text: string) => {
     setFeedback(null);
     try {
@@ -197,8 +228,8 @@ export default function ProfilesPage() {
     try {
       await tauriApi.assignLegacyProfile(p.id, t);
       setFeedback({ kind: 'success', text: `已将「${p.name}」归属到 ${toolById(t)?.displayName ?? t}` });
-      await fetchProfiles();
-      await fetchStatus();
+      await fetchProfiles(true);
+      await fetchStatus(true);
     } catch (e) {
       setFeedback({ kind: 'error', text: `认领失败：${humanizeError(e)}` });
     }
@@ -228,8 +259,9 @@ export default function ProfilesPage() {
         text: `已认领 ${claimed} 个，${failures.length} 个失败：${failures.join('；')}`,
       });
     }
-    await fetchProfiles();
-    await fetchStatus();
+    // 强制重读：普通 fetch 会复用变更前已在途的请求，拿到旧数据。
+    await fetchProfiles(true);
+    await fetchStatus(true);
   };
 
   const dropLegacy = async () => {
@@ -240,8 +272,8 @@ export default function ProfilesPage() {
     try {
       await tauriApi.deleteLegacyProfile(p.id);
       setFeedback({ kind: 'success', text: `已删除未归属档案「${p.name}」` });
-      await fetchProfiles();
-      await fetchStatus();
+      await fetchProfiles(true);
+      await fetchStatus(true);
     } catch (e) {
       setFeedback({ kind: 'error', text: `删除失败：${humanizeError(e)}` });
     }
@@ -276,9 +308,9 @@ export default function ProfilesPage() {
 
       <div className="px-4 py-4 sm:px-7 sm:py-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <AppSelector value={targetApp} onChange={(tool) => { setTargetApp(tool); setFeedback(null); }} disabled={switching !== null || deleting !== null || dedupConfirm || deletingLegacy !== null} />
+          <AppSelector value={targetApp} onChange={(tool) => { setTargetApp(tool); setFeedback(null); }} disabled={switching !== null || failingOver !== null || deleting !== null || dedupConfirm || deletingLegacy !== null} />
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[12px] text-ink-dim" title="启用档案前先探活 key，全部失败则不写入本地配置">
+            <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[12px] text-ink-dim" title="启用时按档案保存的模型逐一测试 Key，记录探测结果并选择可用 Key；全部失败则不会应用配置">
               <input
                 type="checkbox"
                 checked={switchProbe}
@@ -287,7 +319,7 @@ export default function ProfilesPage() {
                   writeSwitchProbe(e.target.checked);
                 }}
               />
-              启用时先探活
+              启用前检测 Key
             </label>
             <div className="relative w-full max-w-[260px]">
               <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
@@ -407,8 +439,14 @@ export default function ProfilesPage() {
                 onDelete={() => setDeleting({ name: p.name, tool: p.target_app ?? targetApp })}
                 onCopyCredentials={() => handleCopy('URL + Key', profileApiCredentialsText(p))}
                 onSwitch={() => handleSwitch(p.target_app ?? targetApp, p.name)}
+                onFailover={() => setPendingFailover({
+                  tool: p.target_app ?? targetApp,
+                  name: p.name,
+                  active: activeProfile?.name === p.name,
+                })}
                 switching={switching === `${p.target_app ?? targetApp}:${p.name}`}
-                busy={switching !== null}
+                failingOver={failingOver === `${p.target_app ?? targetApp}:${p.name}`}
+                busy={switching !== null || failingOver !== null}
               />
             ))}
           </div>
@@ -504,6 +542,20 @@ export default function ProfilesPage() {
           danger
           onCancel={() => setDeletingLegacy(null)}
           onConfirm={dropLegacy}
+        />
+      )}
+
+      {pendingFailover && (
+        <ConfirmDialog
+          title="对已保存的 Key 执行 Failover？"
+          message={
+            `将探测「${pendingFailover.name}」中已保存的所有 Key，并更新探测结果与活跃 Key。` +
+            (pendingFailover.active ? ' 若探测成功，还会重新应用到本机配置。' : '') +
+            ' 弹窗中尚未保存的修改不会参与本次操作。'
+          }
+          confirmText="运行 Failover"
+          onCancel={() => setPendingFailover(null)}
+          onConfirm={handleFailover}
         />
       )}
 

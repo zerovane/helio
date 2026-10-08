@@ -34,6 +34,11 @@ export default {
         error: "#DC2626",
         sidebar: "#FFFFFF",
       },
+      // 代码里大量使用 `bg-accent/8` 这类浅底色（选中态、危险按钮 hover、
+      // 状态徽标）；Tailwind 3 默认刻度没有 8，缺了这一档这些类不会生成任何 CSS。
+      opacity: {
+        8: "0.08",
+      },
       fontFamily: {
         sans: ["-apple-system", "BlinkMacSystemFont", "Segoe UI", "PingFang SC", "Microsoft YaHei", "sans-serif"],
         mono: ["ui-monospace", "SFMono-Regular", "SF Mono", "Menlo", "Consolas", "monospace"],

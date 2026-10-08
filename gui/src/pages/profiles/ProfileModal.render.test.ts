@@ -215,4 +215,54 @@ describe('ProfileModal edit rendering', () => {
     expect((screen.getByLabelText('挂载模型 model-b') as HTMLInputElement).checked).toBe(false);
     cleanup();
   });
+
+  it('renders the extracted OpenCode model configuration fields', () => {
+    render(
+      React.createElement(ProfileModal, {
+        profile: sampleProfile('opencode', {
+          model: 'gpt-5',
+          models: ['gpt-5'],
+          model_configs: { 'gpt-5': { limit: { context: 100000 }, variants: { low: { reasoningEffort: 'low' } } } },
+        }),
+        initialTool: 'opencode',
+        onClose: () => {},
+        onSave: async () => {},
+      }),
+    );
+    expect(screen.getByText('OpenCode 模型配置')).toBeTruthy();
+    expect(screen.getByLabelText('Variant low 名称')).toBeTruthy();
+    expect(screen.getByLabelText('挂载模型 gpt-5')).toBeTruthy();
+    cleanup();
+  });
+
+  it('keeps Codex catalog editing in its extracted tool component', () => {
+    render(
+      React.createElement(ProfileModal, {
+        profile: sampleProfile('codex', { model: 'gpt-5', catalog_models: [] }),
+        initialTool: 'codex',
+        onClose: () => {},
+        onSave: async () => {},
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '将默认模型加入目录' }));
+    expect((screen.getByPlaceholderText('slug（必填）') as HTMLInputElement).value).toBe('gpt-5');
+    cleanup();
+  });
+
+  it.each([
+    ['codex', 'Service Tier'],
+    ['hermes', 'Hermes 模型参数'],
+    ['openclaw', 'OpenClaw 模型参数'],
+  ] as const)('renders %s-specific controls from the shared tool-fields component', (tool, label) => {
+    render(
+      React.createElement(ProfileModal, {
+        profile: sampleProfile(tool),
+        initialTool: tool,
+        onClose: () => {},
+        onSave: async () => {},
+      }),
+    );
+    expect(screen.getByText(label)).toBeTruthy();
+    cleanup();
+  });
 });

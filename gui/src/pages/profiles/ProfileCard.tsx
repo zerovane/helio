@@ -12,7 +12,7 @@ import { IconBtn, providerTint } from './helpers';
 
 export function ProfileCard({
   profile, active, justSwitched, onEdit, onDelete, onCopyCredentials, onSwitch,
-  switching, busy,
+  onFailover, switching, failingOver, busy,
 }: {
   profile: ApiProfile;
   active: boolean;
@@ -21,7 +21,9 @@ export function ProfileCard({
   onDelete: () => void;
   onCopyCredentials: () => void;
   onSwitch: () => void;
+  onFailover: () => void;
   switching?: boolean;
+  failingOver?: boolean;
   busy?: boolean;
 }) {
   const tint = providerTint(profile.provider);
@@ -110,6 +112,12 @@ export function ProfileCard({
           <IconBtn label="编辑" onClick={onEdit} disabled={busy}><Pencil size={15} /></IconBtn>
           <IconBtn label="复制 URL + Key" onClick={onCopyCredentials}><Link2 size={15} /></IconBtn>
           <IconBtn label="删除" danger onClick={onDelete} disabled={busy}><Trash2 size={15} /></IconBtn>
+          {keyN > 1 && (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={onFailover} title="对已保存的 Key 执行故障转移">
+              {failingOver ? <Loader2 size={14} className="animate-spin" aria-label="故障转移中" /> : null}
+              Failover
+            </Button>
+          )}
           {active ? (
             <span className="ml-1 rounded-md border border-ok/25 bg-ok/8 px-2.5 py-1.5 text-[12px] font-medium text-ok">当前</span>
           ) : (

@@ -53,18 +53,24 @@ export default function HistoryPage() {
 
   // 注意：`load()` 会清空 error（刷新即清旧提示）。所以调用方若要报告
   // 操作失败，必须**在 load 之后**写 error——反序会被这里擦掉。
+  // 扫「全部」比单工具慢：切筛选后旧请求晚到会覆盖新结果，后续批量删/清理
+  // 就作用在用户没要的列表上。只认最后一次请求。
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     setError('');
     try {
       const data = await tauriApi.listSessions(tool || undefined, search || undefined);
+      if (seq !== loadSeq.current) return;
       setList(data);
       setSelected(new Set());
     } catch (e) {
+      if (seq !== loadSeq.current) return;
       setError(humanizeError(e));
       setList([]);
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, [tool, search]);
 
@@ -177,6 +183,9 @@ export default function HistoryPage() {
               className="w-full rounded-md border border-line bg-surface py-1.5 pl-8 pr-3 text-[13px] text-ink outline-none focus:border-accent" />
           </div>
         </div>
+        <p className="mb-3 text-[11px] text-ink-faint">
+          当前仅支持 Codex 与 Claude Code 的本地会话日志；其他工具暂无会话读取器。
+        </p>
 
         {loading && !list.length ? (
           <div className="grid place-items-center py-32"><Spinner size="lg" /></div>

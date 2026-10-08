@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useBlocker } from 'react-router-dom';
 import { Alert } from '@/components/common/Alert';
 import { Button } from '../components/common/Button';
 import { Spinner } from '../components/common/Spinner';
@@ -29,6 +30,19 @@ function ToolConfigPage({ targetApp, onToolChange }: { targetApp: TargetApp; onT
   const [openPerms, setOpenPerms] = useState(false);
   const [openOther, setOpenOther] = useState(false);
   const loadSeq = useRef(0);
+  // 页面以 key={targetApp} 挂载，切工具会整页重建；Codex 两块编辑区的未保存
+  // 改动要在切换前拦下，否则无声丢失。
+  const [behaviorDirty, setBehaviorDirty] = useState(false);
+  const [rawDirty, setRawDirty] = useState(false);
+  const [pendingTool, setPendingTool] = useState<TargetApp | null>(null);
+  const routeBlocker = useBlocker(({ currentLocation, nextLocation }) =>
+    (behaviorDirty || rawDirty) && currentLocation.pathname !== nextLocation.pathname,
+  );
+  const requestToolChange = (tool: TargetApp) => {
+    if (tool === targetApp) return;
+    if (behaviorDirty || rawDirty) setPendingTool(tool);
+    else onToolChange(tool);
+  };
 
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
@@ -45,6 +59,13 @@ function ToolConfigPage({ targetApp, onToolChange }: { targetApp: TargetApp; onT
       if (seq === loadSeq.current) setLoading(false);
     }
   }, [targetApp]);
+
+  // Codex 的两处保存会同步改写数据库里的 active Profile（模型、推理强度等），
+  // 档案页/状态页读的是全局 store，必须一起刷新，否则再编辑档案会把旧值写回去。
+  const onCodexSaved = useCallback(() => {
+    void load();
+    void useStore.getState().refresh();
+  }, [load]);
 
   useEffect(() => {
     void load();
@@ -75,7 +96,7 @@ function ToolConfigPage({ targetApp, onToolChange }: { targetApp: TargetApp; onT
 
       <div className="max-w-5xl px-4 py-4 sm:px-7 sm:py-5">
         <div className="mb-4">
-          <AppSelector value={targetApp} onChange={onToolChange} />
+          <AppSelector value={targetApp} onChange={requestToolChange} />
         </div>
 
         {error && (
@@ -186,10 +207,10 @@ function ToolConfigPage({ targetApp, onToolChange }: { targetApp: TargetApp; onT
             <ConfigBackups targetApp={targetApp} onRestored={load} />
 
             {/* Codex 行为设置（仅 Codex） */}
-            {targetApp === 'codex' && <CodexBehaviorSettings current={other} onSaved={load} />}
+            {targetApp === 'codex' && <CodexBehaviorSettings current={other} onSaved={onCodexSaved} onDirtyChange={setBehaviorDirty} />}
 
             {/* 编辑 config.toml（仅 Codex） */}
-            {targetApp === 'codex' && <CodexConfigEditor onSaved={load} />}
+            {targetApp === 'codex' && <CodexConfigEditor onSaved={onCodexSaved} onDirtyChange={setRawDirty} />}
 
             {/* 原始 JSON（只读，折叠） */}
             <div className="border-y border-line">
@@ -209,6 +230,30 @@ function ToolConfigPage({ targetApp, onToolChange }: { targetApp: TargetApp; onT
           </div>
         ) : null}
       </div>
+
+      {pendingTool && (
+        <ConfirmDialog
+          title="放弃未保存的修改？"
+          message="Codex 配置有未保存的改动，切换工具后会丢失。"
+          confirmText="放弃修改"
+          cancelText="继续编辑"
+          danger
+          onCancel={() => setPendingTool(null)}
+          onConfirm={() => onToolChange(pendingTool)}
+        />
+      )}
+
+      {routeBlocker.state === 'blocked' && (
+        <ConfirmDialog
+          title="离开共享配置？"
+          message="Codex 配置有未保存的修改，离开此页后会丢失。"
+          confirmText="放弃修改并离开"
+          cancelText="留在当前页"
+          danger
+          onCancel={() => routeBlocker.reset()}
+          onConfirm={() => routeBlocker.proceed()}
+        />
+      )}
     </div>
   );
 }
@@ -234,9 +279,11 @@ function toStr(v: unknown): string {
 function CodexBehaviorSettings({
   current,
   onSaved,
+  onDirtyChange,
 }: {
   current: Record<string, unknown>;
   onSaved: () => void;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
   // 字符串型字段（下拉 + model_auto_compact_token_limit 数字框）
   // 统一存为字符串，'' 表示「不设置」。
@@ -272,6 +319,7 @@ function CodexBehaviorSettings({
   const dirty =
     CODEX_SELECT_FIELDS.some((f) => strVals[f.key] !== initStr[f.key]) ||
     strVals.model_auto_compact_token_limit !== initStr.model_auto_compact_token_limit;
+  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
   const dangerCombo =
     strVals.approval_policy === 'never' && strVals.sandbox_mode === 'danger-full-access';
@@ -553,7 +601,7 @@ function Field({
   );
 }
 
-function CodexConfigEditor({ onSaved }: { onSaved: () => void }) {
+function CodexConfigEditor({ onSaved, onDirtyChange }: { onSaved: () => void; onDirtyChange: (dirty: boolean) => void }) {
   const [editing, setEditing] = useState(false);
   const [content, setContent] = useState('');
   /** 进入编辑时的原文，用于判断是否有未保存改动。 */
@@ -565,6 +613,7 @@ function CodexConfigEditor({ onSaved }: { onSaved: () => void }) {
   const [saved, setSaved] = useState(false);
 
   const dirty = editing && content !== original;
+  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
   const enterEdit = async () => {
     setErr('');

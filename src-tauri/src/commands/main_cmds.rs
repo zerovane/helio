@@ -265,6 +265,61 @@ pub async fn update_profile(
     update_profile_locked(&db, profile)
 }
 
+#[tauri::command]
+pub async fn adopt_local_api_credentials(
+    target_app: String,
+    profile_name: String,
+    api_url: String,
+    api_key: String,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
+    let target = TargetApp::parse(&target_app).ok_or_else(|| unknown_target_app(&target_app))?;
+    let _write_guard = state.config_lock.lock()?;
+    let db = state.db.lock()?;
+    adopt_local_api_credentials_locked(&db, target, &profile_name, &api_url, &api_key)
+}
+
+fn adopt_local_api_credentials_locked(
+    db: &Database,
+    target: TargetApp,
+    profile_name: &str,
+    api_url: &str,
+    api_key: &str,
+) -> Result<(), AppError> {
+    let mut profile = db.get_profile_by_name_and_target(profile_name, target)?;
+    profile.api_url = api_url.to_string();
+
+    // The scanner may not find a literal key for environment/auth-command profiles.
+    // Preserve the saved key in that case; when a key is present, replace only the
+    // active entry so the rest of a multi-key pool stays intact.
+    if !api_key.trim().is_empty() {
+        profile.normalize_keys();
+        let existing_id = profile
+            .api_keys
+            .as_ref()
+            .and_then(|keys| keys.iter().find(|entry| entry.key == api_key))
+            .map(|entry| entry.id.clone());
+        if let Some(id) = existing_id {
+            profile.set_active_key_id(&id);
+        } else if let Some(active) = profile
+            .api_keys
+            .as_mut()
+            .and_then(|keys| keys.iter_mut().find(|entry| entry.is_active))
+        {
+            active.key = api_key.to_string();
+            active.last_probe_ok = None;
+            active.last_probed_at = None;
+            profile.api_key = api_key.to_string();
+        } else {
+            profile.api_key = api_key.to_string();
+        }
+        profile.normalize_keys();
+    }
+
+    db.update_profile(&profile)?;
+    Ok(())
+}
+
 /// `update_profile` 的核心逻辑（从 async 包装里提出来，便于单测）。
 ///
 /// 前四个分支在真正碰磁盘之前就返回，因此可以用临时库 hermetic 测试；
@@ -1002,5 +1057,66 @@ mod update_profile_error_kind_tests {
             ErrorKind::Conflict,
             "「不能改目标工具」是状态冲突，不是传参错误"
         );
+    }
+
+    #[test]
+    fn adopting_local_credentials_updates_only_url_and_active_key() {
+        let (_dir, db) = temp_db();
+        let mut profile = profile_with(None, Some(TargetApp::Codex));
+        profile.api_keys = Some(vec![
+            switch_api::models::ApiKeyEntry {
+                id: "active".into(), label: "primary".into(), key: "old-key".into(),
+                is_active: true, last_probe_ok: Some(true), last_probed_at: Some(1), created_at: None,
+            },
+            switch_api::models::ApiKeyEntry {
+                id: "backup".into(), label: "backup".into(), key: "backup-key".into(),
+                is_active: false, last_probe_ok: Some(true), last_probed_at: Some(2), created_at: None,
+            },
+        ]);
+        db.add_profile(&profile).expect("insert profile");
+
+        adopt_local_api_credentials_locked(
+            &db,
+            TargetApp::Codex,
+            "p",
+            "https://local.example/v1",
+            "new-key",
+        )
+        .expect("adopt local credentials");
+
+        let updated = db
+            .get_profile_by_name_and_target("p", TargetApp::Codex)
+            .expect("read updated profile");
+        assert_eq!(updated.api_url, "https://local.example/v1");
+        assert_eq!(updated.api_key, "new-key");
+        let keys = updated.api_keys.expect("key pool");
+        assert_eq!(keys[0].key, "new-key");
+        assert!(keys[0].is_active);
+        assert_eq!(keys[0].last_probe_ok, None);
+        assert_eq!(keys[0].last_probed_at, None);
+        assert_eq!(keys[1].key, "backup-key");
+        assert!(keys[1].last_probe_ok.unwrap());
+    }
+
+    #[test]
+    fn adopting_empty_scanned_key_preserves_saved_key() {
+        let (_dir, db) = temp_db();
+        let profile = profile_with(None, Some(TargetApp::Codex));
+        db.add_profile(&profile).expect("insert profile");
+
+        adopt_local_api_credentials_locked(
+            &db,
+            TargetApp::Codex,
+            "p",
+            "https://local.example/v1",
+            "",
+        )
+        .expect("adopt URL without a scanned key");
+
+        let updated = db
+            .get_profile_by_name_and_target("p", TargetApp::Codex)
+            .expect("read updated profile");
+        assert_eq!(updated.api_url, "https://local.example/v1");
+        assert_eq!(updated.api_key, "k");
     }
 }

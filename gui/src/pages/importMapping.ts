@@ -70,7 +70,6 @@ const CODEX_ONLY = [
 const OPENCODE_ONLY = [
   'opencode_api_mode',
   'opencode_models',
-  'opencode_model_configs',
 ] as const;
 
 /** 所有工具共用、原样透传的字段。 */
@@ -121,6 +120,8 @@ export function buildImportPayload(
   }
   // 档案字段叫 `models`，扫描结果叫 `opencode_models`——名字不同，需显式转。
   payload.models = tool === 'opencode' ? scanned.opencode_models : undefined;
+  // 同理：档案字段叫 `model_configs`；传 `opencode_model_configs` 会被 serde 静默丢弃。
+  payload.model_configs = tool === 'opencode' ? scanned.opencode_model_configs : undefined;
   payload.max_tokens = tool === 'openclaw' ? scanned.max_tokens : undefined;
 
   return payload;

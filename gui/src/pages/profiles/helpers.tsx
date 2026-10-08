@@ -100,6 +100,7 @@ export function ApiModeSelector({
           key={option.value}
           type="button"
           onClick={() => onChange(option.value)}
+          aria-pressed={selected === option.value}
           className={`flex-1 rounded-md border px-2 py-1.5 text-[12px] font-medium transition-all ${
             selected === option.value
               ? 'border-accent bg-accent/8 text-accent'

@@ -69,7 +69,9 @@ export const useStore = create<AppStore>((set, get) => ({
   sidebarCollapsed: false,
   selectedTool: readStoredTool() ?? 'claude-code',
 
-  clearError: () => set({ lastError: null, profilesError: null, statusError: null }),
+  // 只关横幅；profilesError/statusError 是页面区分「读失败」与「空数据」的依据，
+  // 由下一次成功读取清掉。
+  clearError: () => set({ lastError: null }),
 
   fetchProfiles: (force = false) => {
     if (profilesRequest && !force) return profilesRequest;

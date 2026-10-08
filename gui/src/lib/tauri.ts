@@ -40,6 +40,9 @@ export const tauriApi = {
   updateProfile: (profile: ApiProfile) =>
     command<void>('update_profile', { profile }),
 
+  adoptLocalApiCredentials: (targetApp: TargetApp, profileName: string, apiUrl: string, apiKey: string) =>
+    command<void>('adopt_local_api_credentials', { targetApp, profileName, apiUrl, apiKey }),
+
   deleteProfile: (targetApp: TargetApp, name: string) =>
     command<boolean>('delete_profile', { name, targetApp }),
 
