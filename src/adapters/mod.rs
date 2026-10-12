@@ -474,6 +474,22 @@ pub fn apply_profile_switch(
                 .unwrap_or(false);
             Some((provider_id, !exists))
         }
+        TargetApp::Codex => {
+            // Codex 的 provider 表在 `model_providers`，且 id 走保留字归一化
+            // （`openai` → `openai-custom`），与 OpenCode/ZCode 的 `provider` 键不同。
+            // 大小写不敏感：历史配置可能留下大小写变体，精确匹配会误判为「已存在」。
+            let provider_id = codex::CodexAdapter::normalize_provider_id(&api_profile.provider);
+            let exists = shared_config
+                .get("model_providers")
+                .and_then(|value| value.as_object())
+                .map(|providers| {
+                    providers
+                        .keys()
+                        .any(|key| key.eq_ignore_ascii_case(&provider_id))
+                })
+                .unwrap_or(false);
+            Some((provider_id, !exists))
+        }
         _ => None,
     };
     let journal = journal::begin_switch(

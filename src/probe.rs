@@ -1065,7 +1065,13 @@ mod tests {
         });
 
         let err = block_on(async {
-            reqwest::Client::new()
+            // no_proxy：本测试必须直连回环地址。`Client::new()` 会读取系统代理，
+            // 而 reqwest 不认 macOS `scutil` 的 ExceptionsList（只认 NO_PROXY 环境
+            // 变量），开着系统代理的机器上回环请求会被送去代理，50ms 超时永不触发。
+            reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap()
                 .get(format!("http://{addr}/"))
                 .timeout(std::time::Duration::from_millis(50))
                 .send()
@@ -1084,8 +1090,12 @@ mod tests {
     #[test]
     fn reachability_classifies_connect_failure_as_permanent() {
         // 127.0.0.1:1 上没有监听者，建连必然失败——重试无意义。
+        // no_proxy：见 timeout 用例的说明，回环请求不能走系统代理。
         let err = block_on(async {
-            reqwest::Client::new()
+            reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap()
                 .get("http://127.0.0.1:1/")
                 .send()
                 .await

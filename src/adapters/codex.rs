@@ -391,22 +391,29 @@ impl CodexAdapter {
             return ("amazon-bedrock".to_string(), true);
         }
         // 非 bedrock：用 profile.provider 作为 id（默认沿用 custom），保留字加后缀。
-        let raw_id = if api_profile.provider.is_empty() {
-            "custom".to_string()
-        } else {
-            api_profile.provider.to_lowercase()
-        };
-        if Self::is_reserved_provider_id(&raw_id) {
-            (format!("{raw_id}-custom"), false)
-        } else {
-            (raw_id, false)
-        }
+        (Self::normalize_provider_id(&api_profile.provider), false)
     }
 
     /// Codex 内置（保留）的 provider id —— 不允许在 model_providers 中覆盖。
     /// 参见 Codex 报错：`model_providers contains reserved built-in provider IDs`。
     fn is_reserved_provider_id(id: &str) -> bool {
         matches!(id, "openai" | "ollama" | "lmstudio")
+    }
+
+    /// 把 profile.provider 归一化成 `model_providers` 里的 key。
+    /// 与 [`Self::active_provider_id`] 的命名规则一致（保留字加 `-custom` 后缀），
+    /// 但只返回 id —— 清理路径不需要 bedrock 判定。
+    pub fn normalize_provider_id(provider: &str) -> String {
+        let raw_id = if provider.is_empty() {
+            "custom".to_string()
+        } else {
+            provider.to_lowercase()
+        };
+        if Self::is_reserved_provider_id(&raw_id) {
+            format!("{raw_id}-custom")
+        } else {
+            raw_id
+        }
     }
 
     fn env_key(api_profile: &ApiProfile) -> Option<&str> {
@@ -672,6 +679,108 @@ impl CodexAdapter {
             }
         }
         config["model_provider"] = serde_json::Value::String(provider_id);
+    }
+
+    /// 从配置 JSON 中移除指定 provider；若顶层 `model_provider` 指向它也一并清掉。
+    /// 不写盘，纯函数便于单测。
+    ///
+    /// 大小写不敏感匹配：历史配置里可能留下 `OpenAI` / `openai` 这类大小写变体，
+    /// 精确匹配会漏删，留下 Codex 无法识别的僵尸条目。
+    pub fn remove_provider_from_config(
+        config: &serde_json::Value,
+        provider_id: &str,
+    ) -> serde_json::Value {
+        let pid = Self::normalize_provider_id(provider_id);
+        let mut config = config.clone();
+
+        if let Some(providers) = config
+            .get_mut("model_providers")
+            .and_then(|v| v.as_object_mut())
+        {
+            let doomed: Vec<String> = providers
+                .keys()
+                .filter(|k| k.eq_ignore_ascii_case(&pid))
+                .cloned()
+                .collect();
+            for key in doomed {
+                providers.remove(&key);
+            }
+        }
+
+        // model_provider 指向被删 id 时清掉，避免脏引用让 Codex 启动即报错。
+        let should_clear = config
+            .get("model_provider")
+            .and_then(|v| v.as_str())
+            .map(|active| active.eq_ignore_ascii_case(&pid))
+            .unwrap_or(false);
+        if should_clear {
+            if let Some(obj) = config.as_object_mut() {
+                obj.remove("model_provider");
+            }
+        }
+
+        config
+    }
+
+    /// `model_providers` 里是否存在该 id（大小写不敏感）。
+    pub fn provider_exists_in_config(config: &serde_json::Value, provider_id: &str) -> bool {
+        let pid = Self::normalize_provider_id(provider_id);
+        config
+            .get("model_providers")
+            .and_then(|v| v.as_object())
+            .map(|providers| providers.keys().any(|k| k.eq_ignore_ascii_case(&pid)))
+            .unwrap_or(false)
+    }
+
+    /// 读盘 → 移除 provider → 备份 → 写回。目标不存在视为成功。
+    pub fn remove_provider(&self, provider_id: &str) -> Result<()> {
+        let config = self.read_config()?;
+        if !Self::provider_exists_in_config(&config, provider_id) {
+            return Ok(());
+        }
+        if self.config_path().exists() {
+            // 备份失败必须中止删除，否则配置被改写后无恢复手段。
+            self.backup_config()
+                .with_context(|| "Failed to back up Codex config before removal")?;
+        }
+        self.write_config(&Self::remove_provider_from_config(&config, provider_id))
+    }
+
+    /// 删除 Codex 档案的统一入口：先确保不再使用的本地 provider 可清理，
+    /// 再删除 DB 档案，避免清理失败后留下无法重试的档案状态。
+    ///
+    /// 仅当 Helio 记录该 provider 由自己创建（`managed_by_helio`）且没有其他
+    /// Codex 档案仍在引用时才动本地文件——用户手写的 provider 永不删除。
+    ///
+    /// 返回值：档案是否存在并已删除。
+    pub fn delete_profile_and_cleanup_local(db: &crate::db::Database, name: &str) -> Result<bool> {
+        let profiles = db.list_profiles()?;
+        let Some(profile) = profiles.into_iter().find(|profile| {
+            profile.target_app == Some(crate::models::TargetApp::Codex) && profile.name == name
+        }) else {
+            return Ok(false);
+        };
+
+        let provider = profile.provider;
+        let provider_id = Self::normalize_provider_id(&provider);
+        let provider_still_used = db.list_profiles()?.into_iter().any(|other| {
+            other.id != profile.id
+                && other.target_app == Some(crate::models::TargetApp::Codex)
+                && Self::normalize_provider_id(&other.provider) == provider_id
+        });
+        let provider_managed = db
+            .provider_managed_by_helio(crate::models::TargetApp::Codex, &provider_id)?
+            .unwrap_or(false);
+
+        if !provider_still_used && provider_managed {
+            Self::new()?.remove_provider(&provider_id)?;
+        }
+
+        let deleted = db.delete_profile(name, crate::models::TargetApp::Codex)?;
+        if deleted && !provider_still_used {
+            db.clear_provider_ownership(crate::models::TargetApp::Codex, &provider_id)?;
+        }
+        Ok(deleted)
     }
 }
 
@@ -2567,5 +2676,113 @@ command = "npx"
         assert_eq!(auth_json["tokens"]["refresh"], "refresh-token-xyz");
 
         let _ = fs::remove_dir_all(&config_dir);
+    }
+
+    /// 保留字归一化必须与 `active_provider_id` 一致，否则清理路径会漏删
+    /// 实际写入时用的那个 key（`openai` 写入的是 `openai-custom`）。
+    #[test]
+    fn test_normalize_provider_id_matches_active_provider_id() {
+        assert_eq!(CodexAdapter::normalize_provider_id(""), "custom");
+        assert_eq!(
+            CodexAdapter::normalize_provider_id("OpenAI"),
+            "openai-custom"
+        );
+        assert_eq!(
+            CodexAdapter::normalize_provider_id("ollama"),
+            "ollama-custom"
+        );
+        assert_eq!(
+            CodexAdapter::normalize_provider_id("lmstudio"),
+            "lmstudio-custom"
+        );
+        // 非保留字原样小写，不加后缀。
+        assert_eq!(
+            CodexAdapter::normalize_provider_id("OpenAI-Custom"),
+            "openai-custom"
+        );
+        assert_eq!(CodexAdapter::normalize_provider_id("gapi"), "gapi");
+
+        // 契约：两条路径对同一 profile 必须给出同一个 id。
+        for provider in ["", "openai", "ollama", "lmstudio", "gapi", "OpenAI-Custom"] {
+            let profile = ApiProfile {
+                provider: provider.to_string(),
+                ..sample_profile()
+            };
+            assert_eq!(
+                CodexAdapter::normalize_provider_id(&profile.provider),
+                CodexAdapter::active_provider_id(&profile).0,
+                "normalize/active 不一致 for provider={provider:?}"
+            );
+        }
+    }
+
+    /// 删除 provider 只动目标条目，其他 provider 与用户字段原样保留；
+    /// 顶层 model_provider 指向被删 id 时一并清掉，避免脏引用。
+    #[test]
+    fn test_remove_provider_from_config_clears_only_target() {
+        let config = serde_json::json!({
+            "model": "muse-spark-1.3",
+            "model_provider": "openai-custom",
+            "sandbox_mode": "danger-full-access",
+            "model_providers": {
+                "openai-custom": {"base_url": "https://a", "wire_api": "responses"},
+                "gapi": {"base_url": "https://b", "wire_api": "responses"},
+                "spark": {"name": "Spark"}
+            }
+        });
+
+        let next = CodexAdapter::remove_provider_from_config(&config, "openai");
+
+        // 目标消失，其余 provider 原样保留。
+        assert!(!CodexAdapter::provider_exists_in_config(&next, "openai"));
+        assert!(CodexAdapter::provider_exists_in_config(&next, "gapi"));
+        assert!(CodexAdapter::provider_exists_in_config(&next, "spark"));
+        assert_eq!(next["model_providers"]["gapi"]["base_url"], "https://b");
+        assert_eq!(next["model_providers"]["spark"]["name"], "Spark");
+
+        // 指向被删 id 的顶层引用被清掉，非受管字段不动。
+        assert!(next.get("model_provider").is_none());
+        assert_eq!(next["model"], "muse-spark-1.3");
+        assert_eq!(next["sandbox_mode"], "danger-full-access");
+    }
+
+    /// 顶层 model_provider 指向别的 provider 时，删除不得误伤它。
+    #[test]
+    fn test_remove_provider_from_config_keeps_unrelated_active_provider() {
+        let config = serde_json::json!({
+            "model_provider": "gapi",
+            "model_providers": {
+                "openai-custom": {"base_url": "https://a"},
+                "gapi": {"base_url": "https://b"}
+            }
+        });
+
+        let next = CodexAdapter::remove_provider_from_config(&config, "openai");
+
+        assert_eq!(next["model_provider"], "gapi");
+        assert!(CodexAdapter::provider_exists_in_config(&next, "gapi"));
+        assert!(!CodexAdapter::provider_exists_in_config(&next, "openai"));
+    }
+
+    /// 历史配置里的大小写变体（`OpenAI`）也必须能被删掉——精确匹配会漏删，
+    /// 留下 Codex 无法识别的僵尸条目。
+    #[test]
+    fn test_remove_provider_from_config_is_case_insensitive() {
+        let config = serde_json::json!({
+            "model_provider": "OpenAI-Custom",
+            "model_providers": {
+                "OpenAI-Custom": {"base_url": "https://a"},
+                "GAPI": {"base_url": "https://b"}
+            }
+        });
+
+        let next = CodexAdapter::remove_provider_from_config(&config, "openai");
+
+        // 大小写变体被删，且不误伤相邻的 GAPI。
+        assert!(!CodexAdapter::provider_exists_in_config(&next, "openai"));
+        assert!(CodexAdapter::provider_exists_in_config(&next, "gapi"));
+        assert_eq!(next["model_providers"]["GAPI"]["base_url"], "https://b");
+        // 顶层引用同样大小写不敏感地清掉。
+        assert!(next.get("model_provider").is_none());
     }
 }

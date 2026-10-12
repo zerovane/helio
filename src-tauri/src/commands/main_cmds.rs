@@ -390,6 +390,12 @@ pub async fn delete_profile(
         )
         .map_err(|e| AppError::io(format!("删除 ZCode 档案失败：{e:#}")));
     }
+    if target == TargetApp::Codex {
+        return switch_api::adapters::codex::CodexAdapter::delete_profile_and_cleanup_local(
+            &db, &name,
+        )
+        .map_err(|e| AppError::io(format!("删除 Codex 档案失败：{e:#}")));
+    }
     db.delete_profile(&name, target)
         .map_err(|e| AppError::io(format!("删除档案失败：{e:#}")))
 }
